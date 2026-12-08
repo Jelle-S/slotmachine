@@ -1,0 +1,337 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Slot Machine</title>
+<style>
+  body {
+    background-color: black;
+    margin: 0;
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+  }
+  svg.machine { max-width: 100%; height: auto; }
+  #lever { cursor: pointer; }
+  #lever.disabled { cursor: default; }
+  .win-box { animation: pulse 0.5s ease-in-out infinite alternate; }
+  @keyframes pulse { from { opacity: 0.25; } to { opacity: 1; } }
+</style>
+</head>
+<body>
+
+<div id="svgContainer"></div>
+
+<script>
+// ---------------------------------------------------------------------------
+// Configuration: change the symbol counts here (they must add up to POSITIONS)
+// ---------------------------------------------------------------------------
+const CONFIG = {
+  positions: 20,
+  cellW: 120,
+  cellH: 110,
+  counts: { seven: 1, bar: 2, bell: 3, plum: 4, lemon: 4, cherry: 6 }
+};
+
+const total = Object.values(CONFIG.counts).reduce((a, b) => a + b, 0);
+if (total !== CONFIG.positions) {
+  throw new Error(`Symbol counts add up to ${total}, expected ${CONFIG.positions}`);
+}
+
+// ---------------------------------------------------------------------------
+// Helpers
+// ---------------------------------------------------------------------------
+const SVGNS = "http://www.w3.org/2000/svg";
+
+function randInt(n) {
+  // Unbiased random integer in [0, n) using the Web Crypto API
+  const limit = Math.floor(0x100000000 / n) * n;
+  const buf = new Uint32Array(1);
+  do { crypto.getRandomValues(buf); } while (buf[0] >= limit);
+  return buf[0] % n;
+}
+
+function shuffle(arr) {
+  for (let i = arr.length - 1; i > 0; i--) {
+    const j = randInt(i + 1);
+    [arr[i], arr[j]] = [arr[j], arr[i]];
+  }
+  return arr;
+}
+
+function svgEl(name, attrs = {}, parent = null) {
+  const e = document.createElementNS(SVGNS, name);
+  for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v);
+  if (parent) parent.appendChild(e);
+  return e;
+}
+
+// ---------------------------------------------------------------------------
+// SVG artwork: every symbol is drawn in a 100x100 box
+// ---------------------------------------------------------------------------
+const SYMBOL_DEFS = `
+<g id="sym-seven">
+  <text x="50" y="84" text-anchor="middle" font-family="Georgia, 'Times New Roman', serif"
+        font-size="100" font-weight="bold" fill="#e01b24" stroke="#ffffff" stroke-width="3"
+        paint-order="stroke">7</text>
+</g>
+<g id="sym-bar">
+  <rect x="6" y="26" width="88" height="48" rx="6" fill="#161616" stroke="#f5c542" stroke-width="4"/>
+  <text x="50" y="62" text-anchor="middle" font-family="Arial Black, Arial, sans-serif"
+        font-size="32" font-weight="900" fill="#f5c542">BAR</text>
+</g>
+<g id="sym-bell">
+  <circle cx="50" cy="14" r="6" fill="#b8860b"/>
+  <path d="M50 20 C31 20 28 44 25 62 L17 74 L83 74 L75 62 C72 44 69 20 50 20 Z"
+        fill="#ffc400" stroke="#b8860b" stroke-width="3" stroke-linejoin="round"/>
+  <path d="M38 32 C33 42 32 54 31 62" fill="none" stroke="#fff3b0" stroke-width="4" stroke-linecap="round"/>
+  <circle cx="50" cy="82" r="8" fill="#b8860b"/>
+</g>
+<g id="sym-plum">
+  <path d="M50 32 Q50 18 60 10" fill="none" stroke="#6b4f2a" stroke-width="4" stroke-linecap="round"/>
+  <ellipse cx="68" cy="14" rx="12" ry="6" transform="rotate(-25 68 14)" fill="#2ecc71" stroke="#1e8449" stroke-width="2"/>
+  <circle cx="50" cy="60" r="30" fill="#8e44ad" stroke="#5b2a73" stroke-width="3"/>
+  <ellipse cx="38" cy="48" rx="8" ry="5" transform="rotate(-35 38 48)" fill="#ffffff" opacity="0.35"/>
+</g>
+<g id="sym-lemon">
+  <path d="M10 55 C10 55 22 26 50 26 C78 26 90 55 90 55 C90 55 78 84 50 84 C22 84 10 55 10 55 Z"
+        fill="#ffe135" stroke="#c9a800" stroke-width="3" stroke-linejoin="round"/>
+  <circle cx="9" cy="55" r="5" fill="#ffe135" stroke="#c9a800" stroke-width="3"/>
+  <circle cx="91" cy="55" r="5" fill="#ffe135" stroke="#c9a800" stroke-width="3"/>
+  <ellipse cx="38" cy="44" rx="12" ry="5" transform="rotate(-20 38 44)" fill="#fffbd0" opacity="0.7"/>
+  <path d="M62 14 Q72 8 80 16 Q70 22 62 14 Z" fill="#2ecc71" stroke="#1e8449" stroke-width="2"/>
+  <path d="M50 26 Q56 18 62 14" fill="none" stroke="#6b4f2a" stroke-width="3" stroke-linecap="round"/>
+</g>
+<g id="sym-cherry">
+  <path d="M33 62 Q38 30 56 12" fill="none" stroke="#3a7d1e" stroke-width="4" stroke-linecap="round"/>
+  <path d="M70 58 Q64 30 56 12" fill="none" stroke="#3a7d1e" stroke-width="4" stroke-linecap="round"/>
+  <ellipse cx="70" cy="16" rx="14" ry="6" transform="rotate(-20 70 16)" fill="#2ecc71" stroke="#1e8449" stroke-width="2"/>
+  <circle cx="32" cy="74" r="17" fill="#d4111b" stroke="#7a0a10" stroke-width="3"/>
+  <circle cx="70" cy="70" r="17" fill="#d4111b" stroke="#7a0a10" stroke-width="3"/>
+  <ellipse cx="26" cy="67" rx="5" ry="3" transform="rotate(-35 26 67)" fill="#fff" opacity="0.5"/>
+  <ellipse cx="64" cy="63" rx="5" ry="3" transform="rotate(-35 64 63)" fill="#fff" opacity="0.5"/>
+</g>`;
+
+// ---------------------------------------------------------------------------
+// Reel
+// ---------------------------------------------------------------------------
+class Reel {
+  constructor(index, parent, x, y) {
+    this.index = index;
+    const { positions: N, cellW: W, cellH: H } = CONFIG;
+
+    // Build a shuffled strip containing exactly the configured symbol counts
+    const symbols = [];
+    for (const [key, n] of Object.entries(CONFIG.counts)) {
+      for (let i = 0; i < n; i++) symbols.push(key);
+    }
+    this.strip = shuffle(symbols);
+    this.pos = randInt(N); // index of the symbol on the payline when at rest
+
+    const clipId = `clip-${index}`;
+    const filterId = `blur-${index}`;
+
+    const defs = parent.querySelector("defs");
+    const clip = svgEl("clipPath", { id: clipId }, defs);
+    svgEl("rect", { x, y, width: W, height: 3 * H }, clip);
+    const filter = svgEl("filter", { id: filterId, x: "-10%", y: "-5%", width: "120%", height: "110%" }, defs);
+    this.blur = svgEl("feGaussianBlur", { stdDeviation: "0 0" }, filter);
+
+    // Reel background
+    svgEl("rect", { x, y, width: W, height: 3 * H, fill: "#f4f1e8" }, parent);
+
+    // Clipped window with a tall strip (3 copies of the strip so it can wrap around)
+    const win = svgEl("g", { "clip-path": `url(#${clipId})` }, parent);
+    this.stripG = svgEl("g", { filter: `url(#${filterId})` }, win);
+    this.baseY = y;
+    for (let k = 0; k < 3 * N; k++) {
+      const u = svgEl("use", {
+        x: x + (W - 100) / 2,
+        y: y + k * H + (H - 100) / 2
+      }, this.stripG);
+      u.setAttribute("href", `#sym-${this.strip[k % N]}`);
+    }
+
+    this.setPos(this.pos);
+  }
+
+  setPos(p) {
+    const { positions: N, cellH: H } = CONFIG;
+    const m = ((p % N) + N) % N;
+    // Symbol index m (in the middle copy) must end up on the middle row
+    this.stripG.setAttribute("transform", `translate(0 ${-(m + N - 1) * H})`);
+  }
+
+  // Which symbol key is on the payline
+  get center() { return this.strip[this.pos]; }
+
+  spinTo(target, extraRotations, duration) {
+    const N = CONFIG.positions;
+    const p0 = this.pos;
+    const delta = (((target - p0) % N) + N) % N + extraRotations * N;
+    const start = performance.now();
+
+    return new Promise(resolve => {
+      const frame = now => {
+        const t = Math.min(1, (now - start) / duration);
+        const eased = 1 - Math.pow(1 - t, 3);
+        this.setPos(p0 + delta * eased);
+
+        // Vertical motion blur proportional to the current speed
+        const speed = (delta * 3 * Math.pow(1 - t, 2)) / duration * 1000; // symbols per second
+        this.blur.setAttribute("stdDeviation", `0 ${Math.min(5, speed / 25).toFixed(2)}`);
+
+        if (t < 1) {
+          requestAnimationFrame(frame);
+        } else {
+          this.pos = target;
+          this.setPos(target);
+          this.blur.setAttribute("stdDeviation", "0 0");
+          resolve();
+        }
+      };
+      requestAnimationFrame(frame);
+    });
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Machine
+// ---------------------------------------------------------------------------
+const { cellW: W, cellH: H } = CONFIG;
+const PAD = 30, GAP = 10;
+const frameW = PAD * 2 + 3 * W + 2 * GAP;
+const svgW = frameW + 80;           // extra room for the lever
+const svgH = PAD * 2 + 3 * H;
+
+const container = document.getElementById("svgContainer");
+container.innerHTML = `
+<svg class="machine" id="machine" width="${svgW}" height="${svgH}" viewBox="0 0 ${svgW} ${svgH}" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    ${SYMBOL_DEFS}
+    <linearGradient id="shade" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#000" stop-opacity="0.65"/>
+      <stop offset="0.3" stop-color="#000" stop-opacity="0"/>
+      <stop offset="0.7" stop-color="#000" stop-opacity="0"/>
+      <stop offset="1" stop-color="#000" stop-opacity="0.65"/>
+    </linearGradient>
+  </defs>
+  <rect x="2" y="2" width="${frameW - 4}" height="${svgH - 4}" rx="26" fill="#1a1a1a" stroke="#f5c542" stroke-width="4"/>
+</svg>`;
+const machine = document.getElementById("machine");
+
+const reels = [0, 1, 2].map(i => new Reel(i, machine, PAD + i * (W + GAP), PAD));
+
+// Cylinder shading + separators on top of the reels
+reels.forEach((_, i) => {
+  const x = PAD + i * (W + GAP);
+  svgEl("rect", { x, y: PAD, width: W, height: 3 * H, fill: "url(#shade)", "pointer-events": "none" }, machine);
+  svgEl("rect", { x, y: PAD, width: W, height: 3 * H, fill: "none", stroke: "#000", "stroke-width": 3 }, machine);
+});
+
+// Win highlights (below the payline) and the payline itself
+const highlightG = svgEl("g", {}, machine);
+const paylineY = PAD + 1.5 * H;
+svgEl("line", {
+  x1: 14, x2: frameW - 14, y1: paylineY, y2: paylineY,
+  stroke: "red", "stroke-width": 3, opacity: 0.8, "pointer-events": "none"
+}, machine);
+[14, frameW - 14].forEach(x => {
+  svgEl("polygon", {
+    points: x < frameW / 2
+      ? `${x - 10},${paylineY - 9} ${x + 6},${paylineY} ${x - 10},${paylineY + 9}`
+      : `${x + 10},${paylineY - 9} ${x - 6},${paylineY} ${x + 10},${paylineY + 9}`,
+    fill: "red"
+  }, machine);
+});
+
+// ---------------------------------------------------------------------------
+// Lever
+// ---------------------------------------------------------------------------
+const pivotX = frameW + 34, pivotY = svgH / 2, shaftLen = 100;
+
+// Mounting plate on the side of the machine
+svgEl("rect", { x: frameW - 6, y: pivotY - 24, width: 40, height: 48, rx: 10, fill: "#2a2a2a", stroke: "#f5c542", "stroke-width": 3 }, machine);
+svgEl("circle", { cx: pivotX, cy: pivotY, r: 11, fill: "#777", stroke: "#333", "stroke-width": 2 }, machine);
+
+const lever = svgEl("g", { id: "lever" }, machine);
+const leverInner = svgEl("g", { transform: `translate(${pivotX} ${pivotY})` }, lever);
+svgEl("rect", { x: -26, y: -shaftLen - 30, width: 52, height: shaftLen + 60, fill: "transparent" }, leverInner); // bigger hit area
+svgEl("line", { x1: 0, y1: 0, x2: 0, y2: -shaftLen, stroke: "#bbb", "stroke-width": 9, "stroke-linecap": "round" }, leverInner);
+svgEl("line", { x1: -2, y1: -6, x2: -2, y2: -shaftLen + 6, stroke: "#fff", "stroke-width": 2, opacity: 0.6, "stroke-linecap": "round" }, leverInner);
+svgEl("circle", { cx: 0, cy: -shaftLen, r: 16, fill: "#d4111b", stroke: "#7a0a10", "stroke-width": 3 }, leverInner);
+svgEl("ellipse", { cx: -5, cy: -shaftLen - 6, rx: 5, ry: 3, fill: "#fff", opacity: 0.5 }, leverInner);
+
+function setLever(s) {
+  // s = 1: lever up, s = -1: lever fully pulled down
+  leverInner.setAttribute("transform", `translate(${pivotX} ${pivotY}) scale(1 ${s})`);
+}
+
+function animateLever(from, to, duration) {
+  return new Promise(resolve => {
+    const start = performance.now();
+    const frame = now => {
+      const t = Math.min(1, (now - start) / duration);
+      const e = t * t * (3 - 2 * t);
+      setLever(from + (to - from) * e);
+      if (t < 1) requestAnimationFrame(frame); else resolve();
+    };
+    requestAnimationFrame(frame);
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Game logic
+// ---------------------------------------------------------------------------
+let spinning = false;
+
+function evaluate(keys) {
+  const [a, b, c] = keys;
+  if (a === b && b === c) return [0, 1, 2];
+  if (a === "cherry" && b === "cherry") return [0, 1];
+  return [];
+}
+
+function clearHighlights() {
+  highlightG.innerHTML = "";
+}
+
+async function spin() {
+  if (spinning) return;
+  spinning = true;
+  lever.classList.add("disabled");
+  clearHighlights();
+
+  const pull = animateLever(1, -0.9, 220);
+  const spins = pull.then(() => Promise.all(reels.map((reel, i) =>
+    reel.spinTo(randInt(CONFIG.positions), 2 + i, 1500 + i * 450)
+  )));
+  pull.then(() => animateLever(-0.9, 1, 450));
+  await spins;
+
+  evaluate(reels.map(r => r.center)).forEach(i => {
+    svgEl("rect", {
+      class: "win-box",
+      x: PAD + i * (W + GAP) + 3, y: PAD + H + 3,
+      width: W - 6, height: H - 6, rx: 8,
+      fill: "none", stroke: "#f5c542", "stroke-width": 5
+    }, highlightG);
+  });
+
+  spinning = false;
+  lever.classList.remove("disabled");
+}
+
+lever.addEventListener("click", spin);
+document.addEventListener("keydown", e => {
+  if (e.code === "Space") {
+    e.preventDefault();
+    spin();
+  }
+});
+</script>
+
+</body>
+</html>
